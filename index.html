@@ -128,6 +128,7 @@ h1,h2,h3{margin:0}
 .bnote{font-size:12px; color:var(--muted); margin-top:5px}
 .bnote.bad{color:var(--bad); font-weight:500} .bnote.warn{color:var(--warn); font-weight:500}
 .empty{padding:20px; color:var(--muted); border-top:1px solid var(--line2)}
+.dayhead{display:flex; justify-content:space-between; gap:10px; padding:9px 20px; border-top:1px solid var(--line); background:var(--side); font-size:12px; font-weight:600; letter-spacing:.04em; color:var(--muted)}
 .foot{display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 20px; border-top:1px solid var(--line); font-weight:600; font-variant-numeric:tabular-nums}
 .rowbtn{display:block; width:100%; text-align:left; background:none; border:0; border-top:1px solid var(--line2); padding:13px 20px; cursor:pointer}
 .rowbtn:hover{background:var(--hover)}
@@ -258,6 +259,7 @@ textarea{min-height:110px; resize:vertical}
   .c-bar{order:3; flex:1 1 100%}
   .c-act{order:4; flex:1 1 100%; justify-content:flex-start}
   .tc-head,.foot{padding-left:16px; padding-right:16px}
+  .dayhead{padding-left:16px; padding-right:16px}
   .rowbtn{padding-left:16px; padding-right:16px}
   .fab{display:block}
   .grid2{grid-template-columns:minmax(0,1fr)}
@@ -305,6 +307,7 @@ function fmtDate(s){var d=parse(s);return DOW[d.getDay()]+' '+d.getDate()+' '+MO
 function fmtDay(s){var d=parse(s);return pad(d.getDate())+' '+MON[d.getMonth()]}
 function fmtDateY(s){var d=parse(s);return d.getDate()+' '+MON[d.getMonth()]+' '+d.getFullYear()}
 function today(){return ymd(new Date())}
+function weekKey(d){var p=parse(d),dw=(p.getDay()+6)%7;return addDays(d,-dw)}
 function monthsBetween(a,b){var x=parse(a),y=parse(b);return (y.getFullYear()-x.getFullYear())*12+y.getMonth()-x.getMonth()}
 function shiftMonth(s,n){var d=parse(s),day=d.getDate();d.setDate(1);d.setMonth(d.getMonth()+n);var last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();d.setDate(Math.min(day,last));return ymd(d)}
 function genId(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
@@ -598,6 +601,13 @@ function vOverview(K){
   }
 
   b+=insightCards(K);
+  function ovSplit(name){
+    var m={},list=K.spendsB.filter(function(e){return e.category===name});
+    list.forEach(function(e){var l=String(e.note||'').trim()||'No description',k=l.toLowerCase();m[k]=m[k]||{label:l,amt:0,n:0};m[k].amt+=num(e.amount);m[k].n++});
+    var es=Object.keys(m).map(function(k){return m[k]}).sort(function(x,y){return y.amt-x.amt});
+    if(!es.length)return '<div class="sublist"><div class="sl"><span class="g" style="color:var(--muted)">Nothing spent here yet this cycle.</span></div></div>';
+    return '<div class="sublist">'+es.map(function(x){return '<div class="sl"><span class="g">'+esc(x.label)+(x.n>1?' ×'+x.n:'')+'</span><b>'+fmt2(x.amt)+'</b></div>'}).join('')+'</div>';
+  }
   var rows='';
   K.rows.forEach(function(r){
     var w=r.planned>0?pct(r.spent,r.planned):(r.spent>0?100:0),left=r.planned-r.spent;
@@ -605,11 +615,12 @@ function vOverview(K){
     var note=r.planned===0?'Nothing planned':(r.spent>r.planned?'Over by '+fmt(r.spent-r.planned):fmt(left)+' left'+(r.flex&&!K.closed&&K.daysLeft>0?' · about '+fmt(left/K.daysLeft)+' a day':''));
     if(r.name==='Other'&&K.otherNotes.length)note+=' · '+K.otherNotes.slice(0,3).join(', ');
     rows+=tr(COLS_PVA,
-      '<div class="c c-main">'+catPill(r.name)+'</div>'+
+      '<div class="c c-main">'+catPill(r.name)+' <button type="button" class="tbtn" data-action="cat-split" data-cat="'+esc(r.name)+'">'+((S.openCats&&S.openCats[r.name])?'Hide':'Split')+'</button></div>'+
       '<div class="c c-bar"><div class="bar" role="img" aria-label="'+esc(r.name)+' '+Math.round(w)+'% used"><i class="'+(r.state==='ok'?'':r.state)+'" style="width:'+w+'%"></i></div><div class="bnote '+(r.state==='ok'?'':r.state)+'">'+esc(note)+'</div></div>'+
       '<div class="c c-meta ink num"><b>'+fmt(r.spent)+'</b> spent</div>'+
       '<div class="c c-meta num">of '+fmt(r.planned)+'</div>'+
       '<div class="c c-amt">'+pill+'</div>');
+    if(S.openCats&&S.openCats[r.name])rows+=ovSplit(r.name);
   });
   if(!K.rows.length)rows='<div class="empty">No plan items for this cycle yet. Add some in the Plan tab.</div>';
   b+=tcard('Plan vs actual','Spent today '+fmt(K.spentToday),th(COLS_PVA,['Category','Progress','Spent','Planned','Status']),rows,
@@ -699,8 +710,15 @@ function filterItems(){
 function logRows(items,total){
   if(!total)return '<div class="empty">Nothing logged yet. Tap + Add expense to record what you spend.</div>';
   if(!items.length)return '<div class="empty">No entries match these filters.</div>';
-  var h='';
+  var h='',last=null;
   items.forEach(function(it){
+    if(it.date!==last){
+      last=it.date;
+      var dS=0,dI=0,dV=0;
+      items.forEach(function(x){if(x.date===it.date){if(x.kind==='spend')dS+=x.amount;else if(x.kind==='income')dI+=x.amount;else dV+=x.amount}});
+      var bits=[];if(dS)bits.push(fmt(dS)+' spent');if(dI)bits.push(fmt(dI)+' received');if(dV)bits.push(fmt(dV)+' saved');
+      h+='<div class="dayhead"><span>'+esc(fmtDate(it.date))+'</span><span class="num">'+esc(bits.join(' \u00b7 '))+'</span></div>';
+    }
     var title,desc,cls,sign,cat;
     if(it.kind==='income'){title=it.note||'Received';desc='Added to your balance';cls='inc';sign='+';cat='<span class="pill good">Received</span>'}
     else if(it.kind==='saving'){title=it.note||'Saved';desc='Moved to savings';cls='sav';sign='';cat='<span class="pill acc">'+esc(goalName(it.goalId))+'</span>'}
@@ -776,7 +794,9 @@ function copyCsv(){
 function vPlan(K){
   var cy=K.cy,b='';
   b+=banner(K.banner.cls,K.banner.lead,K.banner.text);
-  var items=K.plan.slice().sort(function(a,b){return String(a.date||'9999').localeCompare(String(b.date||'9999'))||String(a.category).localeCompare(String(b.category))});
+  var all=K.plan.slice().sort(function(a,b){return String(a.date||'9999').localeCompare(String(b.date||'9999'))||String(a.category).localeCompare(String(b.category))});
+  var closedItems=all.filter(function(p){return p.done});
+  var items=S.showClosed?all:all.filter(function(p){return !p.done});
   var rows='';
   items.forEach(function(p){
     var paid=K.paid[p.id],tag='',amt=num(p.amount),sp=K.pSpent[p.id]||0,left=K.itemLeft(p);
@@ -803,12 +823,12 @@ function vPlan(K){
         '<div class="sl">'+bb('Add spend','data-action="plan-spend" data-id="'+esc(p.id)+'"')+'</div></div>';
     }
   });
-  if(!items.length)rows='<div class="empty">No plan for this cycle yet. Add what you expect to spend. Next cycle you can copy it and change it.</div>';
-  b+=tcard('Plan items','Add each small spend to an item, or pay the rest in one go',th(COLS_PLAN,['Item','Category','Due','Spent / planned','']),rows,
+  if(!items.length)rows='<div class="empty">'+(all.length?'All items are closed. Tap Show closed above to see or reopen them.':'No plan for this cycle yet. Add what you expect to spend. Next cycle you can copy it and change it.')+'</div>';
+  b+=tcard('Plan items','Add each small spend to an item, or pay the rest in one go'+(closedItems.length?' · <button type="button" class="link" data-action="toggle-closed">'+(S.showClosed?'Hide closed':'Show closed ('+closedItems.length+')')+'</button>':''),th(COLS_PLAN,['Item','Category','Due','Spent / planned','']),rows,
     '<div class="foot"><span>Total planned</span><span>'+fmt(K.plannedTotal)+' · '+fmt(K.spentTotal)+' spent</span></div>');
   b+='<p class="help">Tap Spends on an item to edit or remove what you logged inside it. Delete removes the item from the plan but keeps those spends as normal expenses. </p><p class="help">Each pay cycle has its own plan. Tick "Repeats every month" on bills that come every cycle, then copy them forward when you start the next cycle.</p>';
   b+=upcomingCard(K);
-  return {crumb:'Plan',title:'Plan',sub:cycLabel(cy)+' · '+items.length+' items · '+fmt(K.plannedTotal)+' planned',
+  return {crumb:'Plan',title:'Plan',sub:cycLabel(cy)+' · '+all.length+' items · '+fmt(K.plannedTotal)+' planned',
     actions:'<button type="button" class="btn" data-action="new-cycle">New cycle</button><button type="button" class="btn tint" data-action="add-plan">Add plan item</button>',body:b};
 }
 
@@ -853,6 +873,13 @@ function periodList(mode){
   if(mode==='cycle')return cyclesSorted().reverse().map(function(c){
     return {key:c.id,label:fmtDay(c.start)+' → '+fmtDay(c.end)+' '+parse(c.end).getFullYear(),test:function(d){return d>c.start&&d<=c.end},cy:c};
   });
+  if(mode==='week'){
+    var wk={};wk[weekKey(t)]=1;
+    S.exp.concat(S.inc).forEach(function(e){if(e.date)wk[weekKey(e.date)]=1});
+    return Object.keys(wk).sort().reverse().map(function(k){
+      return {key:k,label:fmtDay(k)+' \u2192 '+fmtDay(addDays(k,6))+' '+parse(k).getFullYear(),test:function(d){return d>=k&&d<=addDays(k,6)}};
+    });
+  }
   var keys={},len=mode==='year'?4:7;
   S.exp.concat(S.inc).forEach(function(e){if(e.date)keys[e.date.slice(0,len)]=1});
   keys[t.slice(0,len)]=1;
@@ -861,24 +888,30 @@ function periodList(mode){
   });
 }
 function aggregate(p){
-  var r={spent:0,saved:0,income:0,count:0,cat:{},method:{},month:{},days:{},other:{}};
+  var F=S.repF||{cat:'all',method:'all'};
+  var r={spent:0,saved:0,income:0,count:0,cat:{},method:{},month:{},days:{},other:{},what:{},byDay:{},catWhat:{}};
   S.exp.forEach(function(e){
     if(!p.test(e.date))return;
     var a=num(e.amount);
     if(e.type==='saving'){r.saved+=a;return}
+    if(F.cat!=='all'&&e.category!==F.cat)return;
+    if(F.method!=='all'&&(e.method||'No method')!==F.method)return;
     r.spent+=a;r.count++;
     r.cat[e.category]=(r.cat[e.category]||0)+a;
     if(e.category==='Other'){var ol=String(e.note||'').trim()||'No description',ok=ol.toLowerCase();r.other[ok]=r.other[ok]||{label:ol,amt:0};r.other[ok].amt+=a}
+    var wl=String(e.note||'').trim()||(e.category+' (no note)'),wkk=wl.toLowerCase();r.what[wkk]=r.what[wkk]||{label:wl,amt:0,n:0};r.what[wkk].amt+=a;r.what[wkk].n++;
+    var cw=r.catWhat[e.category]=r.catWhat[e.category]||{};cw[wkk]=cw[wkk]||{label:wl,amt:0,n:0};cw[wkk].amt+=a;cw[wkk].n++;
     var m=e.method||'No method';r.method[m]=(r.method[m]||0)+a;
     var mk=e.date.slice(0,7);r.month[mk]=(r.month[mk]||0)+a;
     r.days[e.date]=1;
+    r.byDay[e.date]=(r.byDay[e.date]||0)+a;
   });
   S.inc.forEach(function(i){if(p.test(i.date))r.income+=num(i.amount)});
   r.spendDays=Object.keys(r.days).length;
   return r;
 }
 function sortedEntries(o){return Object.keys(o).map(function(k){return [k,o[k]]}).sort(function(a,b){return b[1]-a[1]})}
-function shareTable(title,sub,entries,total,planned,isCat,hl){
+function shareTable(title,sub,entries,total,planned,isCat,hl,split){
   var rows='';
   if(!entries.length)rows='<div class="empty">No spending logged in this period.</div>';
   var max=entries.length?entries[0][1]:0;
@@ -890,35 +923,69 @@ function shareTable(title,sub,entries,total,planned,isCat,hl){
       else{cls=e[1]/pl>=.85?'warn':'';note=fmt(pl-e[1])+' left of '+fmt(pl)}
     }
     rows+=tr(COLS_SHARE,
-      '<div class="c c-main">'+(isCat?catPill(e[0]):'<div class="t">'+esc(e[0])+'</div>')+'</div>'+
+      '<div class="c c-main">'+(isCat?catPill(e[0]):'<div class="t">'+esc(e[0])+'</div>')+(isCat&&split?' <button type="button" class="tbtn" data-action="cat-split" data-cat="'+esc(e[0])+'">'+((S.openCats&&S.openCats[e[0]])?'Hide':'Split')+'</button>':'')+'</div>'+
       '<div class="c c-bar"><div class="bar"><i class="'+cls+'" style="width:'+(pl>0?pct(e[1],pl):pct(e[1],max))+'%"></i></div>'+(note?'<div class="bnote '+cls+'">'+esc(note)+'</div>':'')+'</div>'+
       '<div class="c c-amt">'+fmt2(e[1])+'</div>'+
       '<div class="c c-meta num">'+share+'%</div>');
+    if(isCat&&split&&S.openCats&&S.openCats[e[0]])rows+=split(e[0]);
   });
   return tcard(title,sub,th(COLS_SHARE,[hl||(isCat?'Category':'Paid with'),'Share','Amount','%']),rows);
 }
+function repChart(a,from,to){
+  if(!from||!to||from>to)return '';
+  var days=[],d,vals=[],mx=0;
+  for(d=from;d<=to;d=addDays(d,1)){var v=a.byDay[d]||0;days.push(d);vals.push(v);if(v>mx)mx=v}
+  if(mx===0)return '';
+  var W=480,H=210,L=46,R=14,T=14,B=26,hi=Math.max(mx,100)*1.1;
+  function Y(v){return T+(H-T-B)*(1-v/hi)}
+  var g='',k,slot=(W-L-R)/days.length,bw=Math.min(24,slot*0.62);
+  for(k=0;k<=3;k++){var gv=hi*k/3;g+='<line class="gl" x1="'+L+'" x2="'+(W-R)+'" y1="'+Y(gv).toFixed(1)+'" y2="'+Y(gv).toFixed(1)+'"/><text class="axt" x="'+(L-6)+'" y="'+(Y(gv)+4).toFixed(1)+'" text-anchor="end">'+ysh(gv)+'</text>'}
+  var st=Math.max(1,Math.ceil(days.length/10));
+  days.forEach(function(dd,i){
+    var cx=L+slot*(i+.5),h2=(H-T-B)*(vals[i]/hi);
+    if(vals[i]>0)g+='<rect class="br" x="'+(cx-bw/2).toFixed(1)+'" y="'+(H-B-h2).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+h2.toFixed(1)+'" rx="3"/>';
+    if(i%st===0||i===days.length-1)g+='<text class="axt" x="'+cx.toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle">'+parse(dd).getDate()+'</text>';
+  });
+  return tcard('Spending by day','Everything you spent, day by day, in this period','','<div class="chartbox"><svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Spending by day in this period">'+g+'</svg></div>');
+}
 function vReports(K){
-  var R=S.rep,mode=R.mode,list=periodList(mode);
+  S.repF=S.repF||{cat:'all',method:'all'};
+  var F=S.repF,R=S.rep,mode=R.mode,list=periodList(mode);
   var sel=list.filter(function(x){return x.key===R.key})[0];
   if(!sel){
-    var t=today(),def=mode==='cycle'?K.cy.id:mode==='year'?t.slice(0,4):t.slice(0,7);
+    var t=today(),def=mode==='cycle'?K.cy.id:mode==='year'?t.slice(0,4):mode==='week'?weekKey(t):t.slice(0,7);
     sel=list.filter(function(x){return x.key===def})[0]||list[0];
     if(sel)R.key=sel.key;
   }
   function segBtn(m,l){return '<button type="button" data-action="rep-mode" data-mode="'+m+'" aria-pressed="'+(mode===m)+'">'+l+'</button>'}
-  var b='<div class="toolbar"><div class="seg2">'+segBtn('cycle','Pay cycle')+segBtn('month','Calendar month')+segBtn('year','Year')+'</div>'+
-    '<label class="f" style="flex:0 1 260px">Period<select id="rp-key" data-rep="key">'+list.map(function(x){return '<option value="'+esc(x.key)+'"'+(sel&&sel.key===x.key?' selected':'')+'>'+esc(x.label)+'</option>'}).join('')+'</select></label></div>';
+  var b='<div class="toolbar"><div class="seg2">'+segBtn('cycle','Pay cycle')+segBtn('week','Week')+segBtn('month','Month')+segBtn('year','Year')+'</div>'+
+    '<label class="f" style="flex:0 1 260px">Period<select id="rp-key" data-rep="key">'+list.map(function(x){return '<option value="'+esc(x.key)+'"'+(sel&&sel.key===x.key?' selected':'')+'>'+esc(x.label)+'</option>'}).join('')+'</select></label>'+
+    '<label class="f">Category<select data-repf="cat"><option value="all">All</option>'+categories().map(function(c){return '<option value="'+esc(c)+'"'+(F.cat===c?' selected':'')+'>'+esc(c)+'</option>'}).join('')+'</select></label>'+
+    '<label class="f">Paid with<select data-repf="method"><option value="all">All</option>'+methods().map(function(m){return '<option value="'+esc(m)+'"'+(F.method===m?' selected':'')+'>'+esc(m)+'</option>'}).join('')+'</select></label></div>';
   if(!sel)return {crumb:'Reports',title:'Reports',sub:'Spending by pay cycle, month and year',actions:'',body:b+notice('No data yet','Log some expenses and they will show up here.')};
   var a=aggregate(sel);
   b+='<div class="stats">'+stat('Spent',fmt2(a.spent),a.count+(a.count===1?' entry':' entries'))+stat('Saved',fmt2(a.saved),'moved to goals')+stat('Received',fmt2(a.income),'Saturdays, refunds, gifts')+
     stat('Avg spending day',a.spendDays?fmt(a.spent/a.spendDays):'Rs 0',a.spendDays+(a.spendDays===1?' day':' days')+' with spending')+'</div>';
-  if(mode==='cycle'){
+  if(mode!=='year'){
+    var rf=mode==='cycle'?addDays(sel.cy.start,1):mode==='week'?sel.key:sel.key+'-01';
+    var rt=mode==='cycle'?sel.cy.end:mode==='week'?addDays(sel.key,6):ymd(new Date(+sel.key.slice(0,4),+sel.key.slice(5,7),0));
+    b+=repChart(a,rf,rt);
+  }
+  function catSplit(name){
+    var o=a.catWhat[name];
+    if(!o)return '<div class="sublist"><div class="sl"><span class="g" style="color:var(--muted)">Nothing spent here in this period.</span></div></div>';
+    var es=Object.keys(o).map(function(k){return o[k]}).sort(function(x,y){return y.amt-x.amt});
+    return '<div class="sublist">'+es.map(function(x){return '<div class="sl"><span class="g">'+esc(x.label)+(x.n>1?' ×'+x.n:'')+'</span><b>'+fmt2(x.amt)+'</b></div>'}).join('')+'</div>';
+  }
+  if(mode==='cycle'&&F.cat==='all'&&F.method==='all'){
     var planned={},pt=0;
     S.plan.filter(function(p){return p.cycle===sel.key}).forEach(function(p){planned[p.category]=(planned[p.category]||0)+num(p.amount)});
     var shown=sortedEntries(a.cat);
     Object.keys(planned).forEach(function(k){if(a.cat[k]==null)shown.push([k,0]);pt+=planned[k]});
-    b+=shareTable('By category',fmt(a.spent)+' of '+fmt(pt)+' planned',shown,a.spent,planned,true);
-  }else b+=shareTable('By category','',sortedEntries(a.cat),a.spent,null,true);
+    b+=shareTable('By category',fmt(a.spent)+' of '+fmt(pt)+' planned · tap Split to see what is inside',shown,a.spent,planned,true,null,catSplit);
+  }else b+=shareTable('By category','Tap Split to see what is inside',sortedEntries(a.cat),a.spent,null,true,null,catSplit);
+  var we=Object.keys(a.what).map(function(k){return [a.what[k].label+(a.what[k].n>1?' \u00d7'+a.what[k].n:''),a.what[k].amt]}).sort(function(x,y){return y[1]-x[1]}).slice(0,25);
+  if(we.length)b+=shareTable('What you spent on','Grouped by your notes, whatever the category',we,a.spent,null,false,'What');
   var oe=Object.keys(a.other).map(function(k){return [a.other[k].label,a.other[k].amt]}).sort(function(x,y){return y[1]-x[1]});
   if(oe.length)b+=shareTable('Inside Other','What the Other spending was',oe,a.cat.Other||0,null,false,'What');
   b+=shareTable('Paid with','Cash, card and other',sortedEntries(a.method),a.spent,null,false);
@@ -935,7 +1002,7 @@ function vReports(K){
     rr.forEach(function(r){
       prow+='<button type="button" class="rowbtn" data-action="rep-pick" data-key="'+esc(r.p.key)+'" aria-current="'+(r.p.key===sel.key)+'"><div class="rb"><span class="nm">'+esc(r.p.label)+'</span><span class="num"><b>'+fmt(r.a.spent)+'</b> spent · '+fmt(r.a.saved)+' saved</span></div><div class="bar"><i style="width:'+pct(r.a.spent,max2)+'%"></i></div></button>';
     });
-    b+=tcard('All '+(mode==='cycle'?'cycles':'months'),'Tap one to open it','',prow);
+    b+=tcard('All '+(mode==='cycle'?'cycles':mode==='week'?'weeks':'months'),'Tap one to open it','',prow);
   }
   return {crumb:'Reports',title:'Reports',sub:'Spending by pay cycle, calendar month and year · '+(sel.label),actions:'',body:b};
 }
@@ -983,7 +1050,7 @@ function renderSide(K,cy){
   h+='<div class="navwrap"><div class="navgrp">'+navItem(T('overview'),K,cy)+'<div class="navhead">Money</div>'+navItem(T('log'),K,cy)+navItem(T('plan'),K,cy)+navItem(T('savings'),K,cy)+
     '<div class="navhead">Insights</div>'+navItem(T('reports'),K,cy)+navItem(T('setup'),K,cy)+'</div>';
   if(cy&&K){
-    var cats=categories().filter(function(k){return K.catCount(k)>0||K.rows.some(function(r){return r.name===k})});
+    var cats=categories().filter(function(k){return K.catCount(k)>0||K.rows.some(function(r){return r.name===k})||((S.cfg&&S.cfg.categories)||[]).indexOf(k)>=0});
     if(cats.length){
       h+='<div class="navgrp cats"><div class="navhead">Categories</div>'+cats.map(function(k){
         var r=K.rows.filter(function(x){return x.name===k})[0];
@@ -1305,6 +1372,8 @@ document.addEventListener('click',function(ev){
   if(a==='receive-zero'){receiveZero(d.date);return}
   if(a==='day-nav'){S.day=addDays(S.day||today(),Number(d.dir));doRender();return}
   if(a==='quick-range'){quickRange(d.r);return}
+  if(a==='toggle-closed'){S.showClosed=!S.showClosed;doRender();return}
+  if(a==='cat-split'){S.openCats=S.openCats||{};S.openCats[d.cat]=!S.openCats[d.cat];doRender();return}
   if(a==='add-upc'){openSheet({mode:'upc'});return}
   if(a==='edit-upc'){openSheet({mode:'upc',id:d.id});return}
   if(a==='export-csv'){exportCsv();return}
@@ -1325,6 +1394,7 @@ document.addEventListener('change',function(ev){
   var t=ev.target,ds=t.dataset||{};
   if(ds.filter){S.filter[ds.filter]=t.value||(ds.filter==='from'||ds.filter==='to'?'':'all');S.pending=false;doRender();return}
   if(ds.rep){S.rep.key=t.value;S.pending=false;doRender();return}
+  if(ds.repf){S.repF[ds.repf]=t.value||'all';S.pending=false;doRender();return}
   if(ds.cyclesel){S.cycleId=t.value;S.confirm=null;doRender();return}
   if(t.id==='day-pick'){S.day=t.value||today();S.pending=false;doRender();return}
   if(t.id==='f-plan'){var pi=S.plan.filter(function(x){return x.id===t.value})[0],fc=$('#f-cat');if(pi&&fc){fc.value=pi.category}syncEntry();return}
@@ -1357,7 +1427,7 @@ function coll(path,field){
     S[field]=s.docs.map(function(d){return Object.assign({id:d.id},d.data())});loadedTick(path);
   },function(){S.timedOut=true;render()});
 }
-function seedData(){return {"config":{"main":{"salaryLkr":130000,"salaryUsd":400,"fx":320,"quarterlyUsd":475,"quarterlyMonths":[12,3,6,9],"goalMonths":4,"categories":["Bills","Health","Transport","Work","Education","Personal care","Entertainment","Pocket money"],"methods":["Cash","Card","Bank transfer","Wallet"]}},"cycles":{"2026-11-28":{"start":"2026-11-28","end":"2026-12-28","openingCash":20000,"openingAsOf":"2026-11-28","saturdayLkr":16000}},"plan":{"p01":{"name":"Psychology lectures, transport and food","category":"Education","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-06"},"p02":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-07"},"p03":{"name":"Transport","category":"Transport","amount":2500,"cycle":"2026-11-28","recurring":false,"date":"2026-12-12"},"p04":{"name":"Therapy","category":"Health","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p05":{"name":"Transport","category":"Transport","amount":2500,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p06":{"name":"Transport to therapy, up and down","category":"Transport","amount":1300,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p07":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-20"},"p08":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-21"},"p09":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-27"},"p10":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-28"},"p11":{"name":"Mobile data","category":"Bills","amount":1250,"cycle":"2026-11-28","recurring":false},"p12":{"name":"Wifi","category":"Bills","amount":8200,"cycle":"2026-11-28","recurring":false},"p13":{"name":"Entertainment","category":"Entertainment","amount":3000,"cycle":"2026-11-28","recurring":false},"p14":{"name":"Party","category":"Entertainment","amount":5000,"cycle":"2026-11-28","recurring":false},"p15":{"name":"Medication","category":"Health","amount":3000,"cycle":"2026-11-28","recurring":false},"p16":{"name":"Super conditioner","category":"Personal care","amount":1800,"cycle":"2026-11-28","recurring":false},"p17":{"name":"Nails","category":"Personal care","amount":6500,"cycle":"2026-11-28","recurring":false},"p18":{"name":"Pocket money","category":"Pocket money","amount":1000,"cycle":"2026-11-28","recurring":false},"p19":{"name":"Transport to gym","category":"Transport","amount":1000,"cycle":"2026-11-28","recurring":false},"p20":{"name":"Tuk for nails","category":"Transport","amount":1000,"cycle":"2026-11-28","recurring":false}},"expenses":{"e01":{"date":"2026-12-07","amount":1480,"category":"Work","method":"Card","note":"Transport - up","type":"spend","planId":"p02","ts":1796650100000},"e02":{"date":"2026-12-07","amount":1388,"category":"Education","method":"Card","note":"Transport - up","type":"spend","planId":"p01","ts":1796650000000},"e03":{"date":"2026-12-06","amount":1840,"category":"Education","method":"Card","note":"Transport down","type":"spend","planId":"p01","ts":1796560300000},"e04":{"date":"2026-12-06","amount":310,"category":"Education","method":"Card","note":"Transport - up","type":"spend","planId":"p01","ts":1796560200000},"e05":{"date":"2026-12-06","amount":1040,"category":"Education","method":"Card","note":"transport to mount","type":"spend","planId":"p01","ts":1796560100000},"e06":{"date":"2026-12-06","amount":300,"category":"Education","method":"Card","note":"passion fruit juice","type":"spend","planId":"p01","ts":1796560000000},"e07":{"date":"2026-12-05","amount":8200,"category":"Bills","method":"Card","note":"Wifi","type":"spend","ts":1796480000000}},"income":{"sat-2026-12-05":{"date":"2026-12-05","amount":15000,"label":"Saturday money","kind":"saturday","method":"Card","ts":1796481000000}},"goals":{"g-main":{"kind":"goal","order":0,"name":"150,000 goal","target":150000,"base":0,"deadline":"2027-03-28"},"g-fund":{"kind":"fund","order":1,"name":"Emergency fund","base":25000}},"upcoming":{}}}
+function seedData(){return {"config":{"main":{"salaryLkr":130000,"salaryUsd":400,"fx":320,"quarterlyUsd":475,"quarterlyMonths":[12,3,6,9],"goalMonths":4,"categories":["Bills","Health","Transport","Work","Education","Personal care","Entertainment","Pocket money","Food & drinks"],"methods":["Cash","Card","Bank transfer","Wallet"]}},"cycles":{"2026-11-28":{"start":"2026-11-28","end":"2026-12-28","openingCash":20000,"openingAsOf":"2026-11-28","saturdayLkr":16000}},"plan":{"p01":{"name":"Psychology lectures, transport and food","category":"Education","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-06"},"p02":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-07"},"p03":{"name":"Transport","category":"Transport","amount":2500,"cycle":"2026-11-28","recurring":false,"date":"2026-12-12"},"p04":{"name":"Therapy","category":"Health","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p05":{"name":"Transport","category":"Transport","amount":2500,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p06":{"name":"Transport to therapy, up and down","category":"Transport","amount":1300,"cycle":"2026-11-28","recurring":false,"date":"2026-12-14"},"p07":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-20"},"p08":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-21"},"p09":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-27"},"p10":{"name":"Office","category":"Work","amount":5000,"cycle":"2026-11-28","recurring":false,"date":"2026-12-28"},"p11":{"name":"Mobile data","category":"Bills","amount":1250,"cycle":"2026-11-28","recurring":false},"p12":{"name":"Wifi","category":"Bills","amount":8200,"cycle":"2026-11-28","recurring":false},"p13":{"name":"Entertainment","category":"Entertainment","amount":3000,"cycle":"2026-11-28","recurring":false},"p14":{"name":"Party","category":"Entertainment","amount":5000,"cycle":"2026-11-28","recurring":false},"p15":{"name":"Medication","category":"Health","amount":3000,"cycle":"2026-11-28","recurring":false},"p16":{"name":"Super conditioner","category":"Personal care","amount":1800,"cycle":"2026-11-28","recurring":false},"p17":{"name":"Nails","category":"Personal care","amount":6500,"cycle":"2026-11-28","recurring":false},"p18":{"name":"Pocket money","category":"Pocket money","amount":1000,"cycle":"2026-11-28","recurring":false},"p19":{"name":"Transport to gym","category":"Transport","amount":1000,"cycle":"2026-11-28","recurring":false},"p20":{"name":"Tuk for nails","category":"Transport","amount":1000,"cycle":"2026-11-28","recurring":false}},"expenses":{"e01":{"date":"2026-12-07","amount":1480,"category":"Work","method":"Card","note":"Transport - up","type":"spend","planId":"p02","ts":1796650100000},"e02":{"date":"2026-12-07","amount":1388,"category":"Education","method":"Card","note":"Transport - up","type":"spend","planId":"p01","ts":1796650000000},"e03":{"date":"2026-12-06","amount":1840,"category":"Education","method":"Card","note":"Transport down","type":"spend","planId":"p01","ts":1796560300000},"e04":{"date":"2026-12-06","amount":310,"category":"Education","method":"Card","note":"Transport - up","type":"spend","planId":"p01","ts":1796560200000},"e05":{"date":"2026-12-06","amount":1040,"category":"Education","method":"Card","note":"transport to mount","type":"spend","planId":"p01","ts":1796560100000},"e06":{"date":"2026-12-06","amount":300,"category":"Education","method":"Card","note":"passion fruit juice","type":"spend","planId":"p01","ts":1796560000000},"e07":{"date":"2026-12-05","amount":8200,"category":"Bills","method":"Card","note":"Wifi","type":"spend","ts":1796480000000}},"income":{"sat-2026-12-05":{"date":"2026-12-05","amount":15000,"label":"Saturday money","kind":"saturday","method":"Card","ts":1796481000000}},"goals":{"g-main":{"kind":"goal","order":0,"name":"150,000 goal","target":150000,"base":0,"deadline":"2027-03-28"},"g-fund":{"kind":"fund","order":1,"name":"Emergency fund","base":25000}},"upcoming":{}}}
 var SUPABASE={url:'https://esgqpczjftgzfjgobglo.supabase.co',anonKey:'sb_publishable_8W8ykJFirIEeX2RGhfBdgw_qhIb4ss2'}; /* paste your Supabase project URL and anon public key here */
 function supabaseDb(cfg){
   var base=cfg.url.replace(/\/+$/,'')+'/rest/v1/docs';
